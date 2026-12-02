@@ -116,3 +116,20 @@ export async function leerHilo(sb: SB, threadId: string, miEmail: string): Promi
     return { from, fromMe: low.includes(mine), esRebote: /mailer-daemon|postmaster|mail delivery/i.test(low), internalDate: Number(m.internalDate || 0) }
   })
 }
+
+// Envía un correo en HTML (reportes internos). Sin hilo ni seguimiento.
+export async function enviarCorreoHtml(sb: SB, o: { from: string; fromNombre: string; to: string[]; subject: string; html: string }): Promise<string> {
+  const token = await getAccessToken(sb)
+  const cuerpo = (Buffer.from(o.html, 'utf8').toString('base64').match(/.{1,76}/g) || []).join('\r\n')
+  const h = [
+    `From: ${encSubject(o.fromNombre)} <${o.from}>`, `To: ${o.to.join(', ')}`, `Subject: ${encSubject(o.subject)}`,
+    'MIME-Version: 1.0', 'Content-Type: text/html; charset="UTF-8"', 'Content-Transfer-Encoding: base64',
+  ]
+  const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ raw: b64url(h.join('\r\n') + '\r\n\r\n' + cuerpo) }),
+  })
+  const j = await r.json()
+  if (!r.ok) throw new Error('Gmail send: ' + (j.error?.message || 'error'))
+  return j.id as string
+}
