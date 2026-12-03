@@ -46,10 +46,10 @@ export async function exchangeCode(sb: SB, code: string): Promise<string> {
 }
 
 // Devuelve un access_token válido (refresca si hace falta).
-export async function getAccessToken(sb: SB): Promise<string> {
+export async function getAccessToken(sb: SB, forzar = false): Promise<string> {
   const { data } = await sb.from('outbound_gmail').select('*').eq('id', 1).maybeSingle()
   if (!data?.refresh_token) throw new Error('Gmail no está conectado')
-  if (data.access_token && data.expiry && new Date(data.expiry).getTime() > Date.now() + 60000) return data.access_token as string
+  if (!forzar && data.access_token && data.expiry && new Date(data.expiry).getTime() > Date.now() + 60000) return data.access_token as string
   const { client_id, client_secret } = creds()
   const r = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -125,10 +125,12 @@ export async function enviarCorreoHtml(sb: SB, o: { from: string; fromNombre: st
     `From: ${encSubject(o.fromNombre)} <${o.from}>`, `To: ${o.to.join(', ')}`, `Subject: ${encSubject(o.subject)}`,
     'MIME-Version: 1.0', 'Content-Type: text/html; charset="UTF-8"', 'Content-Transfer-Encoding: base64',
   ]
-  const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
-    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+  const mandar = (t: string) => fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+    method: 'POST', headers: { Authorization: `Bearer ${t}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ raw: b64url(h.join('\r\n') + '\r\n\r\n' + cuerpo) }),
   })
+  let r = await mandar(token)
+  if (r.status === 401) r = await mandar(await getAccessToken(sb, true)) // el token guardado ya no sirve: renovar y reintentar
   const j = await r.json()
   if (!r.ok) throw new Error('Gmail send: ' + (j.error?.message || 'error'))
   return j.id as string
